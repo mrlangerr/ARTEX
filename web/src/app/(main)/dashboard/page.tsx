@@ -321,19 +321,20 @@ export default function DashboardPage() {
     return m;
   }, [llmProfiles]);
 
-  type Bucket = { input: number; output: number; cacheRead: number; cacheWrite: number; taskCount: number };
+  type Bucket = { input: number; output: number; cacheRead: number; cacheWrite: number; taskCount: number; cost: number | null };
 
   // Old: bucketed by profile (task.tokens from activity + conversation usage).
   const tokenByProfileOld = React.useMemo<Map<number | null, Bucket>>(() => {
     const m = new Map<number | null, Bucket>();
     const fold = (key: number | null, inp: number, out: number, cr: number, cw: number, addTask: boolean) => {
-      const prev = m.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0 };
+      const prev = m.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0, cost: null };
       m.set(key, {
         input: prev.input + inp,
         output: prev.output + out,
         cacheRead: prev.cacheRead + cr,
         cacheWrite: prev.cacheWrite + cw,
         taskCount: prev.taskCount + (addTask ? 1 : 0),
+        cost: null,
       });
     };
     for (const t of tasks) {
@@ -365,13 +366,16 @@ export default function DashboardPage() {
     for (const p of usageStats?.by_profile ?? []) {
       // No matching profile (renamed/deleted/empty name) → falls into the default bucket, still counted in "All".
       const key = profileIdByName.get(p.profile_name) ?? defaultProfileId;
-      const prev = m.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0 };
+      const prev = m.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0, cost: null };
+      const nextCost =
+        p.cost_eur != null ? (prev.cost ?? 0) + p.cost_eur : prev.cost;
       m.set(key, {
         input: prev.input + p.input_tokens,
         output: prev.output + p.output_tokens,
         cacheRead: prev.cacheRead + p.cache_read_tokens,
         cacheWrite: prev.cacheWrite + p.cache_write_tokens,
         taskCount: prev.taskCount + p.tasks,
+        cost: nextCost,
       });
     }
     return m;
@@ -386,19 +390,23 @@ export default function DashboardPage() {
         cacheRead = 0,
         cacheWrite = 0,
         taskCount = 0;
+      let cost: number | null = null;
       for (const v of tokenByProfile.values()) {
         input += v.input;
         output += v.output;
         cacheRead += v.cacheRead;
         cacheWrite += v.cacheWrite;
         taskCount += v.taskCount;
+        if (v.cost != null) {
+          cost = (cost ?? 0) + v.cost;
+        }
       }
-      return { input, output, cacheRead, cacheWrite, taskCount };
+      return { input, output, cacheRead, cacheWrite, taskCount, cost };
     }
     const v = tokenByProfile.get(tokenTab as number | null);
     return v
-      ? { input: v.input, output: v.output, cacheRead: v.cacheRead, cacheWrite: v.cacheWrite, taskCount: v.taskCount }
-      : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0 };
+      ? { input: v.input, output: v.output, cacheRead: v.cacheRead, cacheWrite: v.cacheWrite, taskCount: v.taskCount, cost: v.cost }
+      : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0, cost: null };
   }, [tokenTab, tokenByProfile]);
 
   const cutoff = firstTokenDay(tokenDays);
@@ -530,8 +538,17 @@ export default function DashboardPage() {
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <ZapIcon className="size-3" /> {t("Token usage")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">
-              {formatTokens(displayedTokens.input + displayedTokens.output) || "—"}
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="text-2xl font-semibold tabular-nums">
+                {formatTokens(displayedTokens.input + displayedTokens.output) || "—"}
+              </div>
+              {displayedTokens.cost != null && (
+                <span className="font-mono text-xs font-semibold text-emerald-400 tabular-nums">
+                  {displayedTokens.cost > 0 && displayedTokens.cost < 0.01
+                    ? displayedTokens.cost.toFixed(4)
+                    : displayedTokens.cost.toFixed(2)}
+                </span>
+              )}
             </div>
           </CardHeader>
           <CardContent className="text-[10px] text-muted-foreground">
@@ -715,6 +732,17 @@ export default function DashboardPage() {
                 </div>
               );
             })()}
+
+            {displayedTokens.cost != null && (
+              <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-[10px]">
+                <span className="text-muted-foreground">{t("Estimated cost")}</span>
+                <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                  {displayedTokens.cost > 0 && displayedTokens.cost < 0.01
+                    ? displayedTokens.cost.toFixed(4)
+                    : displayedTokens.cost.toFixed(2)}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Right: daily bar chart */}

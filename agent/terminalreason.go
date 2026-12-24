@@ -123,6 +123,11 @@ func terminalText(ctx context.Context, term *harness.Terminal, tr *runTrace) (st
 	if u := term.Usage; u.InputTokens+u.OutputTokens+u.CacheReadTokens+u.CacheWriteTokens > 0 {
 		fmt.Fprintf(&b, "- **Total tokens**: input %d / output %d / cache read %d / cache write %d\n",
 			u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens)
+	} else if reason == harness.ReasonCompleted && !refused && tr.name == "" {
+		b.WriteString("- **Diagnostic**: the provider returned 0 tokens and no tool calls (common with OpenAI-compatible gateways or reasoning models); try disabling Streaming, setting Retry on empty > 0, or enabling LLM Recording to inspect the raw response\n")
+	}
+	if !refused && stop != "" {
+		fmt.Fprintf(&b, "- **Stop reason**: `%s`\n", stop)
 	}
 	if tr.name == "" {
 		b.WriteString("- **Tool calls**: the run ended before any tool call was made\n")

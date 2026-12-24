@@ -54,7 +54,7 @@ var (
 	servicesPath = "/usr/share/nmap/nmap-services"
 )
 
-const supportedHelp = "Supported: -sT -Pn -n -6 -p <ports> -oN <file> -oX <file> --open --reason -v -d -T<0-5> --max-rate <n> --max-retries <n> --unprivileged, and IP address or host name targets."
+const supportedHelp = "Supported: -sT -Pn -n -6 -p <ports> -oN <file> -oX <file> --open --reason -v -d -T<0-5> --max-rate <n> --max-retries <n> --unprivileged, and IP address, small CIDR block, or host name targets."
 
 const bypassNote = "Do not run /usr/bin/nmap instead: the worker has no direct route, so its filtered or net-unreach results are inconclusive, not evidence."
 
@@ -170,10 +170,11 @@ func parseArgs(args []string, top []int) (*options, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "-") || a == "-" {
-			if err := checkTarget(a); err != nil {
+			targets, err := expandTarget(a)
+			if err != nil {
 				return nil, err
 			}
-			o.targets = append(o.targets, a)
+			o.targets = append(o.targets, targets...)
 			continue
 		}
 		name, attached, _ := strings.Cut(a, "=")
@@ -269,11 +270,31 @@ func dedupe(in []string) []string {
 	return out
 }
 
-// checkTarget accepts one IP address or host name. Ranges, CIDR blocks and
-// wildcards are refused rather than guessed.
-func checkTarget(t string) error {
+// expandTarget accepts one IP address, a small CIDR block (up to maxProbes
+// addresses), or a host name. Ranges and wildcards are refused rather than guessed.
+func expandTarget(t string) ([]string, error) {
 	if _, err := netip.ParseAddr(t); err == nil && !strings.Contains(t, "%") {
-		return nil
+		return []string{t}, nil
+	}
+	if p, err := netip.ParsePrefix(t); err == nil && !strings.Contains(t, "%") {
+		p = p.Masked()
+		hostBits := p.Addr().BitLen() - p.Bits()
+		if hostBits > 10 {
+			return nil, fmt.Errorf("CIDR target %q is too large for the task-proxy scan: limit is %d probes per run", t, maxProbes)
+		}
+		total := 1 << hostBits
+		var addrs []string
+		cur := p.Addr()
+		for i := 0; i < total; i++ {
+			// Skip IPv4 network and broadcast addresses for /30 and larger subnets.
+			if p.Addr().Is4() && hostBits >= 2 && (i == 0 || i == total-1) {
+				cur = cur.Next()
+				continue
+			}
+			addrs = append(addrs, cur.String())
+			cur = cur.Next()
+		}
+		return addrs, nil
 	}
 	letter := false
 	for _, c := range t {
@@ -282,13 +303,13 @@ func checkTarget(t string) error {
 			letter = true
 		case c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_':
 		default:
-			return fmt.Errorf("target %q is not supported by the task-proxy scan: give single IP addresses or host names, not ranges, CIDR blocks or wildcards", t)
+			return nil, fmt.Errorf("target %q is not supported by the task-proxy scan: give single IP addresses, small CIDR blocks, or host names, not ranges or wildcards", t)
 		}
 	}
 	if !letter || len(t) > 253 || strings.HasPrefix(t, "-") {
-		return fmt.Errorf("target %q is not supported by the task-proxy scan: give single IP addresses or host names, not ranges, CIDR blocks or wildcards", t)
+		return nil, fmt.Errorf("target %q is not supported by the task-proxy scan: give single IP addresses, small CIDR blocks, or host names, not ranges or wildcards", t)
 	}
-	return nil
+	return []string{t}, nil
 }
 
 func parsePorts(spec string) ([]int, error) {

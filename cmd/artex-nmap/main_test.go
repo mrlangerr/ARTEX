@@ -496,3 +496,25 @@ func TestWorkerImageInstallsTaskProxyScan(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandTargetCIDR(t *testing.T) {
+	addrs, err := expandTarget("192.168.33.0/29")
+	if err != nil {
+		t.Fatalf("expandTarget /29 failed: %v", err)
+	}
+	if len(addrs) != 6 || addrs[0] != "192.168.33.1" || addrs[5] != "192.168.33.6" {
+		t.Fatalf("unexpected /29 expansion: %v", addrs)
+	}
+
+	addrs24, err := expandTarget("192.168.33.0/24")
+	if err != nil {
+		t.Fatalf("expandTarget /24 failed: %v", err)
+	}
+	if len(addrs24) != 254 || addrs24[0] != "192.168.33.1" || addrs24[253] != "192.168.33.254" {
+		t.Fatalf("unexpected /24 expansion: len=%d first=%q last=%q", len(addrs24), addrs24[0], addrs24[len(addrs24)-1])
+	}
+
+	if _, err := expandTarget("10.0.0.0/16"); err == nil {
+		t.Fatalf("expected /16 CIDR to be rejected as too large")
+	}
+}

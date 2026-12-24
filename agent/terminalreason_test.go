@@ -167,3 +167,13 @@ func TestFirstLineCapsByRuneNotByte(t *testing.T) {
 		t.Fatalf("firstLine did not stop at newline: %q", got)
 	}
 }
+
+func TestTerminalTextEmptyZeroTokenDiagnostic(t *testing.T) {
+	_, detail := terminalText(context.Background(), &harness.Terminal{
+		Reason: harness.ReasonCompleted,
+		Turns:  1,
+	}, &runTrace{startedAt: time.Now()})
+	if !strings.Contains(detail, "0 tokens and no tool calls") {
+		t.Fatalf("expected empty-response diagnostic in detail:\n%s", detail)
+	}
+}
